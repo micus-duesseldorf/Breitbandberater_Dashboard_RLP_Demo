@@ -42,6 +42,7 @@ function App(){
   const [year,setYear]=useState(String(new Date().getFullYear()));
   const [month,setMonth]=useState(months[new Date().getMonth()]);
   const ym = `${year}-${month}`;
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(()=>{ lsSet("controlling-tool-state-vite", state)},[state]);
 
@@ -61,13 +62,24 @@ function App(){
   function setMonthField(path, value){
     setState(s=>({...s,data:{...s.data,[ym]:deepSet(s.data[ym]||emptyMonth(),path,value)}}));
   }
+  function cloneDeepSafe(data){
+    if (typeof structuredClone === "function") return structuredClone(data);
+    try { return JSON.parse(JSON.stringify(data)); } catch { return data; }
+  }
   function deepSet(obj,path,value){
-    const parts=Array.isArray(path)?path:String(path).split("."); const o=structuredClone(obj); let cur=o;
+    const parts=Array.isArray(path)?path:String(path).split("."); const o=cloneDeepSafe(obj); let cur=o;
     for(let i=0;i<parts.length-1;i++){ const p=parts[i]; if(cur[p]==null) cur[p]={}; cur=cur[p]; }
     cur[parts[parts.length-1]]=value; return o;
   }
   const sumKpi=(kpiId, m=current)=> state.config.consultants.reduce((a,c)=>a+Number(m.kpis?.[c.id]?.[kpiId]||0),0);
-  const combined= (m=current)=> state.config.kpis.map(k=>({...k,value:sumKpi(k.id,m)}));
+  const combined= (m=current)=> state.config.kpis.map(k=>({...k,value:sumKpiForSelection(k.id,m)}));
+
+  const [selectedConsultant, setSelectedConsultant] = useState(
+    lsGet("ct-selected-consultant", "all")
+  );
+  useEffect(() => { lsSet("ct-selected-consultant", selectedConsultant) }, [selectedConsultant]);
+  const [theme, setTheme] = useState(lsGet("ct-theme","light"));
+  useEffect(()=>{ lsSet("ct-theme", theme) }, [theme]);
 
   function exportKPIsXLSX(){
     const wb=XLSX.utils.book_new();
@@ -81,7 +93,7 @@ function App(){
     XLSX.utils.book_append_sheet(wb, ws, ym);
     const wbout=XLSX.write(wb,{type:"array",bookType:"xlsx"});
     const blob=new Blob([wbout],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
-    const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=`KPI-Matrix_${ym}.xlsx`; a.click();
+    const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=`KPI-Matrix_${ym}${selectedConsultant==='all'?'_alle':'_'+selectedConsultant}.xlsx`; a.click();
   }
   function exportJSON(){
     const blob=new Blob([JSON.stringify(state,null,2)],{type:"application/json"});
@@ -99,10 +111,11 @@ function App(){
     // Logo in PDF
     if(brand.logo){
       try{
-        if(brand.logo.startsWith("data:image/")){
-          const m=brand.logo.match(/^data:image\\/(png|jpeg|jpg)/);
-          const fmt=m?(m[1]==="jpg"?"JPEG":m[1].toUpperCase()):"PNG";
-          doc.addImage(brand.logo, fmt, pageWidth-124, 16, 110, 36);
+        if (brand.logo.startsWith("data:image/")) {
+          let fmt = "PNG";
+          if (brand.logo.startsWith("data:image/jpeg") || brand.logo.startsWith("data:image/jpg")) fmt = "JPEG";
+          else if (brand.logo.startsWith("data:image/png")) fmt = "PNG";
+          doc.addImage(brand.logo, fmt, pageWidth - 124, 16, 110, 36);
         }
       }catch(e){}
     }
@@ -112,8 +125,8 @@ function App(){
     doc.text("KPI-Cockpit", 40, 70);
 
     const kpiRows=kpis.map(k=>{
-      const total=sumKpi(k.id,current);
-      const prev=sumKpi(k.id,previous);
+      const total=sumKpiForSelection(k.id,current);
+      const prev=sumKpiForSelection(k.id,previous);
       const trend= total===prev ? "→" : total>prev ? "↑" : "↓";
       return [k.name, String(total), `${k.target} ${k.unit}`, trend];
     });
@@ -159,11 +172,11 @@ function App(){
     for(let i=5;i>=0;i--){ const p=prevMonth(cy.toString(), cm); cy=Number(p.year); cm=p.month; }
     let yx=cy, mx=cm;
     for(let i=0;i<6;i++){ const key=`${yx}-${mx}`; const d=state.data[key]||emptyMonth(); 
-      for(const k of kpis){ series[k.id].push({ name:`${monthLabel(mx)} ${yx}`, value: sumKpi(k.id,d) }); }
+      for(const k of kpis){ series[k.id].push({ name:`${monthLabel(mx)} ${yx}`, value: sumKpiForSelection(k.id,d) }); }
       const n=nextMonth(yx.toString(), mx); yx=Number(n.year); mx=n.month;
     }
     return series;
-  },[state,year,month]);
+  },[state,year,month,selectedConsultant]);
 
   // UI
   const [tab,setTab]=useState("dashboard");
@@ -176,6 +189,18 @@ function App(){
   function updateConsultant(i,patch){ setState(s=>{ const arr=[...s.config.consultants]; arr[i]={...arr[i],...patch}; return {...s, config:{...s.config, consultants:arr}} }) }
   function removeConsultant(i){ setState(s=>{ const arr=[...s.config.consultants]; const [rem]=arr.splice(i,1); const data={...s.data}; for(const m of Object.keys(data)){ delete data[m].kpis[rem.id] } return {...s, config:{...s.config, consultants:arr}, data} }) }
   function addConsultant(){ const id=`c_${Math.random().toString(36).slice(2,6)}`; setState(s=>{ const arr=[...s.config.consultants,{id,name:"Neue/r Berater/in"}]; const data={...s.data}; for(const m of Object.keys(data)){ data[m].kpis[id]=Object.fromEntries(s.config.kpis.map(k=>[k.id,0])) } return {...s, config:{...s.config, consultants:arr}, data} }) }
+
+  // Helper: Summe für Auswahl (alle ODER einzelner Berater)
+  function sumKpiForSelection(kpiId, monthData = current) {
+    if (selectedConsultant === "all") {
+      return state.config.consultants.reduce(
+        (acc, c) => acc + (Number(monthData.kpis?.[c.id]?.[kpiId] || 0)),
+        0
+      );
+    }
+    return Number(monthData.kpis?.[selectedConsultant]?.[kpiId] || 0);
+  }
+
 
   // Helpers
   const Ampel=({value,target,direction="higher"})=>{
@@ -191,8 +216,16 @@ function App(){
     return <span className="text-xs">{current>previous?"↑ steigend":"↓ fallend"}</span>;
   };
 
+  const themeClass = theme === "dark"
+    ? "theme-dark"
+    : theme === "brand"
+      ? "theme-brand"
+      : theme === "blue"
+        ? "bg-[#f6f9ff]"
+        : "bg-white";
+
   return (
-    <div className="container mx-auto px-4 py-6 space-y-6 relative">
+    <div className={clsx("mx-auto max-w-7xl p-4 md:p-6 lg:p-8 space-y-6 relative", themeClass)}>
       {/* Fixed logo overlay */}
       {state.config.brand?.logo ? (
         <img
@@ -218,45 +251,18 @@ function App(){
           <select className="input w-28" value={month} onChange={e=>setMonth(e.target.value)}>
             {months.map(m=><option key={m} value={m}>{monthLabel(m)}</option>)}
           </select>
+          <select className="input w-48" value={selectedConsultant} onChange={e=>setSelectedConsultant(e.target.value)}>
+            <option value="all">Alle Berater/innen</option>
+            {consultants.map(c=> <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
           <button className="btn btn-outline" onClick={generatePDF}>PDF erzeugen</button>
-          <button className="btn btn-outline" onClick={exportKPIsXLSX}>KPI nach Excel</button>
-          <div className="flex items-center gap-2">
-            <button className="btn btn-outline" onClick={exportJSON}>Backup</button>
-            <label className="btn btn-outline cursor-pointer">
-              <input type="file" accept="application/json" className="hidden" onChange={(e)=>e.target.files?.[0]&&importJSON(e.target.files[0])} />
-              Restore
-            </label>
-          </div>
-          {/* Branding */}
-          <details className="ml-2">
-            <summary className="btn btn-outline">Branding / Logo</summary>
-            <div className="mt-2 p-3 border rounded-xl bg-white flex flex-col gap-2">
-              <div className="flex items-center gap-2">
-                <label className="btn btn-outline cursor-pointer">
-                  <input type="file" accept="image/*" className="hidden" onChange={(e)=>{
-                    const f=e.target.files?.[0]; if(!f) return;
-                    const r=new FileReader(); r.onload=()=>updateBrand({logo:String(r.result)}); r.readAsDataURL(f);
-                  }} />
-                  Logo wählen
-                </label>
-                {brand.logo && <button className="btn" onClick={()=>updateBrand({logo:""})}>Entfernen</button>}
-              </div>
-              <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
-                <label className="label">Position
-                  <select className="input" value={brand.position} onChange={e=>updateBrand({position:e.target.value})}>
-                    {positions.map(([v,l])=><option key={v} value={v}>{l}</option>)}
-                  </select>
-                </label>
-                <label className="label">Größe (px)
-                  <input className="input" type="number" min={48} max={240} value={brand.size} onChange={e=>updateBrand({size:Number(e.target.value)||96})} />
-                </label>
-                <label className="label">Deckkraft (0–1)
-                  <input className="input" type="number" step="0.05" min={0} max={1} value={brand.opacity??0.9} onChange={e=>updateBrand({opacity:Math.max(0,Math.min(1,Number(e.target.value)))})} />
-                </label>
-              </div>
-              <p className="text-xs text-gray-500">Hinweis: Für das PDF wird das Logo eingebettet, wenn es als DataURL hochgeladen ist.</p>
-            </div>
-          </details>
+          <button className="btn btn-outline" onClick={exportKPIsXLSX}>Excel erzeugen</button>
+          <button className="btn btn-outline" onClick={exportJSON}>Backup</button>
+          <label className="btn btn-outline cursor-pointer">
+            <input type="file" accept="application/json" className="hidden" onChange={(e)=>e.target.files?.[0]&&importJSON(e.target.files[0])} />
+            Restore
+          </label>
+          <button className="btn" onClick={()=>setSettingsOpen(true)}>Einstellungen</button>
         </div>
       </header>
 
@@ -274,7 +280,7 @@ function App(){
           <h2 className="text-xl font-semibold">Übersicht</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {kpis.slice(0,6).map(k=>{
-              const val=sumKpi(k.id,current); const prev=sumKpi(k.id,previous); const series=timeSeries[k.id]||[];
+              const val=sumKpiForSelection(k.id,current); const prev=sumKpiForSelection(k.id,previous); const series=timeSeries[k.id]||[];
               return (
                 <div className="card" key={k.id}>
                   <div className="card-header">
@@ -312,7 +318,7 @@ function App(){
           <div className="card">
             <div className="card-header">
               <div className="card-title">Aggregierte Leistung {monthLabel(month)} {year}</div>
-              <div className="card-desc">Summe über alle Berater*innen</div>
+              <div className="card-desc">{selectedConsultant==="all"?"Summe über alle Berater*innen":(`Leistung: ${consultants.find(c=>c.id===selectedConsultant)?.name||"—"}`)}</div>
             </div>
             <div className="card-content">
               <div className="h-64">
@@ -345,12 +351,12 @@ function App(){
                   <tr>
                     <th>KPI</th>
                     {consultants.map(c=><th key={c.id}>{c.name}</th>)}
-                    <th>Gesamt</th><th>Soll</th><th>Ampel</th><th>Trend</th>
+                    <th>{selectedConsultant==="all"?"Gesamt":(consultants.find(c=>c.id===selectedConsultant)?.name||"Auswahl")}</th><th>Soll</th><th>Ampel</th><th>Trend</th>
                   </tr>
                 </thead>
                 <tbody>
                   {kpis.map(k=>{
-                    const total=sumKpi(k.id,current); const prev=sumKpi(k.id,previous);
+                    const total=sumKpiForSelection(k.id,current); const prev=sumKpiForSelection(k.id,previous);
                     return (
                       <tr key={k.id}>
                         <td className="font-medium">{k.name} <span className="text-gray-400">({k.unit})</span></td>
@@ -509,6 +515,69 @@ function App(){
           <h2 className="text-xl font-semibold">KVP – Kontinuierliche Verbesserung</h2>
           <KvpEditor items={current.kvp} onChange={(items)=>setMonthField(["kvp"], items)} />
         </section>
+      )}
+      {settingsOpen && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40">
+          <div className="bg-white w-full max-w-2xl rounded-xl shadow-lg p-6 space-y-4 relative overflow-auto max-h-[90vh]">
+            <button className="absolute top-2 right-2 btn" onClick={()=>setSettingsOpen(false)}>✕</button>
+            <h2 className="text-xl font-semibold">Einstellungen</h2>
+            <div className="space-y-4">
+              <div className="card">
+                <div className="card-header"><div className="card-title">Theme</div><div className="card-desc">Darstellung & Farbmodus wählen</div></div>
+                <div className="card-content space-y-3">
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                    <label className="label flex items-center gap-2">
+                      <input type="radio" name="theme" value="light" checked={theme==="light"} onChange={()=>setTheme("light")} />
+                      <span>Light</span>
+                    </label>
+                    <label className="label flex items-center gap-2">
+                      <input type="radio" name="theme" value="dark" checked={theme==="dark"} onChange={()=>setTheme("dark")} />
+                      <span>Dark</span>
+                    </label>
+                    <label className="label flex items-center gap-2">
+                      <input type="radio" name="theme" value="brand" checked={theme==="brand"} onChange={()=>setTheme("brand")} />
+                      <span>Brand (#3F4A73)</span>
+                    </label>
+                  </div>
+                  <p className="text-xs text-gray-500">Die Auswahl wird lokal gespeichert. Brand Theme nutzt Unternehmensfarbe #3F4A73.</p>
+                </div>
+              </div>
+              <div className="card">
+                <div className="card-header"><div className="card-title">Branding / Logo</div><div className="card-desc">Logo & Darstellung anpassen</div></div>
+                <div className="card-content space-y-3">
+                  <div className="flex items-center gap-2">
+                    <label className="btn btn-outline cursor-pointer">
+                      <input type="file" accept="image/*" className="hidden" onChange={(e)=>{ const f=e.target.files?.[0]; if(!f) return; const r=new FileReader(); r.onload=()=>updateBrand({logo:String(r.result)}); r.readAsDataURL(f); }} />
+                      Logo wählen
+                    </label>
+                    {brand.logo && <button className="btn" onClick={()=>updateBrand({logo:""})}>Entfernen</button>}
+                  </div>
+                  <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
+                    <label className="label">Position
+                      <select className="input" value={brand.position} onChange={e=>updateBrand({position:e.target.value})}>
+                        {positions.map(([v,l])=> <option key={v} value={v}>{l}</option>)}
+                      </select>
+                    </label>
+                    <label className="label">Größe (px)
+                      <input className="input" type="number" min={48} max={240} value={brand.size} onChange={e=>updateBrand({size:Number(e.target.value)||96})} />
+                    </label>
+                    <label className="label">Deckkraft (0–1)
+                      <input className="input" type="number" step="0.05" min={0} max={1} value={brand.opacity??0.9} onChange={e=>updateBrand({opacity:Math.max(0,Math.min(1,Number(e.target.value)))})} />
+                    </label>
+                  </div>
+                  <p className="text-xs text-gray-500">Für das PDF wird das Logo eingebettet, wenn es als DataURL hochgeladen ist.</p>
+                </div>
+              </div>
+              <div className="card">
+                <div className="card-header"><div className="card-title">Hinweis</div><div className="card-desc">Weitere Einstellungen folgen</div></div>
+                <div className="card-content text-sm text-gray-500">KPI- & Berater*innen-Konfiguration erfolgt weiterhin im Tab "KPI-Cockpit".</div>
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <button className="btn btn-outline" onClick={()=>setSettingsOpen(false)}>Schließen</button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )

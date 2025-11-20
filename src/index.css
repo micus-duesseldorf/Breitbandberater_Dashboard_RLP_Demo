@@ -26,3 +26,20 @@
 .tab{ @apply btn btn-outline justify-center; }
 .tab.active{ @apply btn-primary; }
 .tooltip{ @apply text-xs text-gray-500; }
+
+/* Theme overrides */
+.theme-dark { background-color:#0b0f1a; color:#f1f5f9; }
+.theme-dark .card{ background-color:#1e293b; border-color:#334155; }
+.theme-dark .card-desc{ color:#94a3b8; }
+.theme-dark .btn-outline{ @apply bg-transparent text-gray-200 border-gray-600; }
+.theme-dark .input{ @apply bg-[#0f1624] border-gray-600 text-gray-200; }
+.theme-dark .table th{ @apply text-gray-300; }
+.theme-dark a{ color:#93c5fd; }
+
+.theme-brand { background-color:#3F4A73; color:#ffffff; }
+.theme-brand .card{ background-color:#46527f; border-color:#55608d; }
+.theme-brand .card-desc{ color:#d1d5db; }
+.theme-brand .btn-outline{ @apply bg-[#55608d] text-white border-[#6b78a3]; }
+.theme-brand .input{ @apply bg-[#55608d] border-[#6b78a3] text-white; }
+.theme-brand .table th{ @apply text-gray-200; }
+.theme-brand a{ color:#c7d2fe; }
